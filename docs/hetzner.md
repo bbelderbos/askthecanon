@@ -40,6 +40,10 @@ systemctl disable --now caddy   # until the Caddyfile is in place (step 5)
 # safety net for torch startup and traffic spikes
 fallocate -l 2G /swapfile && chmod 600 /swapfile && mkswap /swapfile && swapon /swapfile
 echo '/swapfile none swap sw 0 0' >> /etc/fstab
+# the privacy notice promises 14 days of server logs
+mkdir -p /etc/systemd/journald.conf.d
+printf '[Journal]\nMaxRetentionSec=14day\n' > /etc/systemd/journald.conf.d/retention.conf
+systemctl restart systemd-journald
 curl -LsSf https://astral.sh/uv/install.sh | sh
 git clone https://github.com/bbelderbos/askthecanon.git /root/classics
 cd /root/classics && /root/.local/bin/uv sync --no-dev
@@ -66,6 +70,7 @@ ssh $HOST
 cat > /etc/classics.env <<EOF
 STATS_USER=admin
 STATS_PASSWORD=$(openssl rand -base64 24)
+RESEND_API_KEY=<resend key>   # login emails; without it links only go to the journal
 EOF
 chmod 600 /etc/classics.env   # the unit file is world-readable, so the secret lives here
 cat /etc/classics.env         # save the password in your password manager
@@ -124,6 +129,9 @@ Locally, point `CARDS_RSYNC_DEST` (social pipeline config) at the new IP.
 ssh $HOST
 mkdir -p /root/backups
 (crontab -l 2>/dev/null; echo '0 3 * * * sqlite3 /root/classics/classics.db ".backup /root/backups/classics-$(date +\%F).db" && find /root/backups -mtime +14 -delete') | crontab -
+# cleanup promised in static/privacy.html (stray questions, stale tokens/sessions);
+# after restoring a backup, run it once by hand before starting the service
+(crontab -l 2>/dev/null; echo '30 3 * * * cd /root/classics && /root/.local/bin/uv run python db.py') | crontab -
 crontab -l   # confirm
 ```
 
@@ -135,12 +143,13 @@ stays within Arm64; moving to x86 means a new server. Pick **CPU and RAM only** 
 
 ## Updating
 
+Add an `atc` alias to `~/.ssh/config` (HostName, `User root`, IdentityFile); the recipes use it.
+
 ```bash
 # code
-ssh $HOST 'cd /root/classics && git pull && /root/.local/bin/uv sync --no-dev && systemctl restart classics'
+git push && just deploy
 
 # library: edit library.txt, then
 uv run main.py sync && uv run main.py check
-rsync -az --delete --exclude '*.txt' books/ $HOST:/root/classics/books/
-ssh $HOST systemctl restart classics   # the server keeps the index it loaded at startup
+just deploy-books   # restarts too: the server keeps the index it loaded at startup
 ```

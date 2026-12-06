@@ -5,33 +5,49 @@ import os
 import re
 import secrets
 import time
+from datetime import UTC, datetime, timedelta
 from functools import cache
 from html import escape
 from pathlib import Path
 from typing import cast
 
 import numpy as np
+import requests
 from decouple import config
 from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request, status
-from fastapi.responses import FileResponse, Response
+from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, Response
 from fastapi.security import HTTPBasic, HTTPBasicCredentials
 from fastapi.staticfiles import StaticFiles
 from mdweaver import weave_pdf
-from pydantic import BaseModel
+from pydantic import BaseModel, EmailStr, Field
+from sqlmodel import SQLModel
 from slowapi import Limiter, _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
 from slowapi.util import get_remote_address
 from starlette.types import ExceptionHandler
 
 from db import (
+    SESSION_TTL,
     PdfEvent,
     QuoteEvent,
     ReadEvent,
     SearchEvent,
+    User,
+    consume_login_token,
+    create_login_token,
+    create_session,
+    delete_saved,
+    delete_session,
+    delete_user,
     init_db,
+    list_saved,
+    login_requests_since,
     record,
+    save_passage,
+    session_user,
     stats,
 )
+from mail import MailNotConfigured, send_login_link
 from main import (
     embed,
     Passage,
@@ -82,9 +98,14 @@ v1 = APIRouter(prefix="/v1")
 ASK_LIMIT = config("ASK_RATE_LIMIT", default="30/minute")
 PDF_LIMIT = config("PDF_RATE_LIMIT", default="10/minute")
 WRITE_LIMIT = config("WRITE_RATE_LIMIT", default="60/minute")
+LOGIN_LIMIT = config("LOGIN_RATE_LIMIT", default="10/hour")
+LOGIN_EMAILS_PER_HOUR = 5
+BASE_URL = config("BASE_URL", default="https://askthecanon.com")
+SESSION_COOKIE = "atc_session"
 
 INDEX_HTML = Path(__file__).parent / "static" / "index.html"
 STATS_HTML = Path(__file__).parent / "static" / "stats.html"
+PRIVACY_HTML = Path(__file__).parent / "static" / "privacy.html"
 FAVICON = Path(__file__).parent / "static" / "favicon.svg"
 
 # staging area for social quote cards; Buffer fetches these by URL when a post is
@@ -114,6 +135,12 @@ def require_stats_auth(creds: HTTPBasicCredentials = Depends(security)) -> None:
         )
 
 
+def track(request: Request, event: SQLModel) -> None:
+    # Global Privacy Control is the browser-level way to object to analytics
+    if request.headers.get("sec-gpc") != "1":
+        record(event)
+
+
 @cache
 def library() -> tuple[list[Passage], np.ndarray]:
     return load_library()
@@ -139,6 +166,11 @@ def home() -> FileResponse:
 @app.get("/favicon.svg")
 def favicon() -> FileResponse:
     return FileResponse(FAVICON, media_type="image/svg+xml")
+
+
+@app.get("/privacy")
+def privacy() -> FileResponse:
+    return FileResponse(PRIVACY_HTML)
 
 
 @app.get("/stats")
@@ -172,11 +204,12 @@ def ask(
         }
         for i, score in ranked
     ]
-    record(SearchEvent(query=q, results=json.dumps(shown)))
+    track(request, SearchEvent(results=json.dumps(shown)))
     t1 = time.perf_counter()
     logger.info(
-        "ask q=%r results=%d search=%.2fs",
-        q,
+        # never the question itself: it can reveal health, belief or grief
+        "ask chars=%d results=%d search=%.2fs",
+        len(q),
         len(ranked),
         t1 - t0,
     )
@@ -205,7 +238,6 @@ def ask(
 
 
 class QuoteIn(BaseModel):
-    query: str = ""
     author: str = ""
     title: str = ""
     text: str
@@ -214,19 +246,18 @@ class QuoteIn(BaseModel):
 @v1.post("/quote")
 @limiter.limit(WRITE_LIMIT)
 def quote(request: Request, body: QuoteIn) -> dict[str, bool]:
-    record(
+    track(
+        request,
         QuoteEvent(
-            query=body.query,
             author=body.author,
             title=body.title,
             text=body.text,
-        )
+        ),
     )
     return {"ok": True}
 
 
 class ReadIn(BaseModel):
-    query: str = ""
     author: str = ""
     title: str = ""
     ms: int
@@ -235,13 +266,13 @@ class ReadIn(BaseModel):
 @v1.post("/read")
 @limiter.limit(WRITE_LIMIT)
 def read(request: Request, body: ReadIn) -> dict[str, bool]:
-    record(
+    track(
+        request,
         ReadEvent(
-            query=body.query,
             author=body.author,
             title=body.title,
             ms=body.ms,
-        )
+        ),
     )
     return {"ok": True}
 
@@ -321,12 +352,144 @@ def _slug(query: str) -> str:
 def pdf(request: Request, body: PdfIn) -> Response:
     document = _pdf_document(body.query, body.items)
     data = weave_pdf(document, PDF_CSS)
-    record(PdfEvent(query=body.query, passages=len(body.items)))
+    track(request, PdfEvent(passages=len(body.items)))
     return Response(
         content=data,
         media_type="application/pdf",
         headers={"Content-Disposition": f'attachment; filename="{_slug(body.query)}"'},
     )
+
+
+class LoginIn(BaseModel):
+    email: EmailStr
+
+
+@v1.post("/login")
+@limiter.limit(LOGIN_LIMIT)
+def login(request: Request, body: LoginIn) -> dict[str, bool]:
+    # same answer whether or not the address has an account or hit its cap
+    since = datetime.now(UTC) - timedelta(hours=1)
+    if login_requests_since(body.email, since) >= LOGIN_EMAILS_PER_HOUR:
+        return {"ok": True}
+    token = create_login_token(body.email)
+    try:
+        send_login_link(body.email.lower(), f"{BASE_URL}/v1/login/{token}")
+    except (requests.RequestException, MailNotConfigured):
+        logger.exception("failed to send login link")
+        raise HTTPException(
+            status.HTTP_503_SERVICE_UNAVAILABLE, "could not send the email, try again"
+        )
+    return {"ok": True}
+
+
+LOGIN_PAGE = """<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>Log in · Ask the Canon</title>
+</head>
+<body style="font-family: Georgia, serif; text-align: center; margin-top: 20vh">
+<form method="post" action="{action}">
+<button type="submit" style="font: inherit; padding: 0.6rem 1.4rem">Log in to Ask the Canon</button>
+</form>
+</body>
+</html>
+"""
+
+
+@v1.get("/login/{token}", response_class=HTMLResponse)
+def login_page(token: str) -> HTMLResponse:
+    # a button, not an instant login: mail scanners GET links and would burn the token
+    return HTMLResponse(LOGIN_PAGE.format(action=escape(f"/v1/login/{token}")))
+
+
+@v1.post("/login/{token}")
+def confirm_login(token: str) -> RedirectResponse:
+    user = consume_login_token(token)
+    if user is None or user.id is None:
+        return RedirectResponse("/?login=expired", status.HTTP_303_SEE_OTHER)
+    response = RedirectResponse("/", status.HTTP_303_SEE_OTHER)
+    response.set_cookie(
+        SESSION_COOKIE,
+        create_session(user.id),
+        max_age=int(SESSION_TTL.total_seconds()),
+        httponly=True,
+        secure=True,
+        samesite="lax",
+    )
+    return response
+
+
+def current_user(request: Request) -> User:
+    token = request.cookies.get(SESSION_COOKIE)
+    user = session_user(token) if token else None
+    if user is None:
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "log in first")
+    return user
+
+
+@v1.get("/me")
+def me(user: User = Depends(current_user)) -> dict[str, str]:
+    return {"email": user.email}
+
+
+@v1.delete("/me", status_code=status.HTTP_204_NO_CONTENT)
+def delete_account(user: User = Depends(current_user)) -> Response:
+    assert user.id is not None
+    delete_user(user.id)
+    response = Response(status_code=status.HTTP_204_NO_CONTENT)
+    response.delete_cookie(SESSION_COOKIE, httponly=True, secure=True, samesite="lax")
+    return response
+
+
+@v1.post("/logout")
+def logout(request: Request) -> Response:
+    token = request.cookies.get(SESSION_COOKIE)
+    if token:
+        delete_session(token)
+    response = Response(status_code=status.HTTP_200_OK)
+    response.delete_cookie(SESSION_COOKIE, httponly=True, secure=True, samesite="lax")
+    return response
+
+
+class SavedIn(BaseModel):
+    author: str = Field(default="", max_length=500)
+    title: str = Field(default="", max_length=500)
+    label: str = Field(default="", max_length=500)
+    # passages are ~250 words; the cap stops the table becoming free storage
+    text: str = Field(min_length=1, max_length=20_000)
+
+
+class SavedOut(SavedIn):
+    id: int
+    created_at: datetime
+
+
+@v1.get("/saved")
+def saved(user: User = Depends(current_user)) -> list[SavedOut]:
+    assert user.id is not None
+    return [
+        SavedOut.model_validate(s, from_attributes=True) for s in list_saved(user.id)
+    ]
+
+
+@v1.post("/saved")
+@limiter.limit(WRITE_LIMIT)
+def save(
+    request: Request, body: SavedIn, user: User = Depends(current_user)
+) -> SavedOut:
+    assert user.id is not None
+    kept = save_passage(user.id, **body.model_dump())
+    return SavedOut.model_validate(kept, from_attributes=True)
+
+
+@v1.delete("/saved/{saved_id}", status_code=status.HTTP_204_NO_CONTENT)
+def unsave(saved_id: int, user: User = Depends(current_user)) -> None:
+    assert user.id is not None
+    if not delete_saved(user.id, saved_id):
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "no such saved passage")
 
 
 app.include_router(v1)
