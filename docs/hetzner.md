@@ -135,12 +135,13 @@ stays within Arm64; moving to x86 means a new server. Pick **CPU and RAM only** 
 
 ## Updating
 
+Add an `atc` alias to `~/.ssh/config` (HostName, `User root`, IdentityFile); the recipes use it.
+
 ```bash
 # code
-ssh $HOST 'cd /root/classics && git pull && /root/.local/bin/uv sync --no-dev && systemctl restart classics'
+git push && just deploy
 
 # library: edit library.txt, then
 uv run main.py sync && uv run main.py check
-rsync -az --delete --exclude '*.txt' books/ $HOST:/root/classics/books/
-ssh $HOST systemctl restart classics   # the server keeps the index it loaded at startup
+just deploy-books   # restarts too: the server keeps the index it loaded at startup
 ```
