@@ -241,6 +241,22 @@ def delete_saved(user_id: int, saved_id: int) -> bool:
         return True
 
 
+def delete_user(user_id: int) -> None:
+    with Session(engine) as session:
+        user = session.get(User, user_id)
+        if user is None:
+            return
+        for model in (SavedPassage, UserSession):
+            for row in session.exec(select(model).where(model.user_id == user_id)):
+                session.delete(row)
+        for token in session.exec(
+            select(LoginToken).where(LoginToken.email == user.email)
+        ):
+            session.delete(token)
+        session.delete(user)
+        session.commit()
+
+
 def init_db() -> None:
     SQLModel.metadata.create_all(engine)
 
@@ -277,6 +293,8 @@ def stats() -> dict[str, Any]:
                     / 60000.0,
                     1,
                 ),
+                "keeps": one(f"SELECT count(*) FROM savedpassage {window}"),
+                "signups": one(f'SELECT count(*) FROM "user" {window}'),
             }
 
         week = counts(f"WHERE created_at >= {WEEK}")
@@ -299,5 +317,10 @@ def stats() -> dict[str, Any]:
                 f"round(avg(ms) / 1000.0, 1) AS avg_seconds FROM readevent "
                 f"WHERE created_at >= {WEEK} GROUP BY author, title "
                 f"HAVING reads >= 3 ORDER BY avg_seconds DESC LIMIT 10"
+            ),
+            "top_kept": rows(
+                "SELECT author, title, text, count(*) AS n FROM savedpassage "
+                "GROUP BY author, title, text ORDER BY n DESC, max(created_at) DESC "
+                "LIMIT 10"
             ),
         }

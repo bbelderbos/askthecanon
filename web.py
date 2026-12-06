@@ -37,6 +37,7 @@ from db import (
     create_session,
     delete_saved,
     delete_session,
+    delete_user,
     init_db,
     list_saved,
     login_requests_since,
@@ -103,6 +104,7 @@ SESSION_COOKIE = "atc_session"
 
 INDEX_HTML = Path(__file__).parent / "static" / "index.html"
 STATS_HTML = Path(__file__).parent / "static" / "stats.html"
+PRIVACY_HTML = Path(__file__).parent / "static" / "privacy.html"
 FAVICON = Path(__file__).parent / "static" / "favicon.svg"
 
 # staging area for social quote cards; Buffer fetches these by URL when a post is
@@ -157,6 +159,11 @@ def home() -> FileResponse:
 @app.get("/favicon.svg")
 def favicon() -> FileResponse:
     return FileResponse(FAVICON, media_type="image/svg+xml")
+
+
+@app.get("/privacy")
+def privacy() -> FileResponse:
+    return FileResponse(PRIVACY_HTML)
 
 
 @app.get("/stats")
@@ -420,6 +427,15 @@ def current_user(request: Request) -> User:
 @v1.get("/me")
 def me(user: User = Depends(current_user)) -> dict[str, str]:
     return {"email": user.email}
+
+
+@v1.delete("/me", status_code=status.HTTP_204_NO_CONTENT)
+def delete_account(user: User = Depends(current_user)) -> Response:
+    assert user.id is not None
+    delete_user(user.id)
+    response = Response(status_code=status.HTTP_204_NO_CONTENT)
+    response.delete_cookie(SESSION_COOKIE, httponly=True, secure=True, samesite="lax")
+    return response
 
 
 @v1.post("/logout")

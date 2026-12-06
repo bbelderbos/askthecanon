@@ -104,6 +104,10 @@
         <h2>Most-lingered passages</h2>
         <div id="reads"></div>
       </div>
+      <div>
+        <h2>Most-kept passages (all time)</h2>
+        <div id="kept"></div>
+      </div>
     </div>
 
     <script>
@@ -121,6 +125,8 @@
           [week.avg_read_seconds, "Avg read (s)"],
           [week.shares, "Image shares"],
           [week.pdfs, "PDF exports"],
+          [week.keeps, "Passages kept"],
+          [week.signups, "New accounts"],
         ];
         document.getElementById("cards").innerHTML = items
           .map(([n, l]) => `<div class="card"><div class="n">${n}</div><div class="l">${l}</div></div>`)
@@ -146,7 +152,7 @@
         cards(d.week);
         const a = d.all_time;
         document.getElementById("alltime").textContent =
-          `All time — ${a.queries} questions · ${a.reads} reads · ${a.reading_minutes} reading minutes · ${a.shares} shares · ${a.pdfs} PDFs`;
+          `All time — ${a.queries} questions · ${a.reads} reads · ${a.reading_minutes} reading minutes · ${a.shares} shares · ${a.pdfs} PDFs · ${a.keeps} kept · ${a.signups} accounts`;
         table(
           "searches",
           d.top_searches,
@@ -159,6 +165,13 @@
           (r) =>
             `<tr><td>${esc([r.author, r.title].filter(Boolean).join(" · "))}</td><td class="c">${r.avg_seconds}s · ${r.reads}×</td></tr>`,
           "Not enough reads yet."
+        );
+        table(
+          "kept",
+          d.top_kept,
+          (r) =>
+            `<tr><td><strong>${esc([r.author, r.title].filter(Boolean).join(" · "))}</strong><br>${esc(r.text.slice(0, 140))}…</td><td class="c">${r.n}×</td></tr>`,
+          "Nothing kept yet."
         );
       }
 

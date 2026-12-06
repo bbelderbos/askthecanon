@@ -176,3 +176,22 @@ def test_cannot_see_or_delete_another_users_passage(store, outbox):
     assert ann.get("/v1/saved").json() == []
     assert ann.delete(f"/v1/saved/{saved['id']}").status_code == 404
     assert len(bob.get("/v1/saved").json()) == 1
+
+
+def test_delete_account_logs_out_and_removes_data(store, outbox, client):
+    log_in(client, outbox)
+    client.post("/v1/saved", json=passage())
+    assert client.delete("/v1/me").status_code == 204
+    assert client.get("/v1/me").status_code == 401
+    log_in(client, outbox)
+    assert client.get("/v1/saved").json() == []
+
+
+def test_delete_account_requires_login(store, client):
+    assert client.delete("/v1/me").status_code == 401
+
+
+def test_privacy_page_is_served(client):
+    r = client.get("/privacy")
+    assert r.status_code == 200
+    assert "Privacy" in r.text

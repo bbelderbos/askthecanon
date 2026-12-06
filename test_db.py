@@ -126,3 +126,24 @@ def test_delete_saved_only_removes_own_passage(store):
     assert store.delete_saved(ann.id, saved.id) is False
     assert store.delete_saved(bob.id, saved.id) is True
     assert store.list_saved(bob.id) == []
+
+
+def test_delete_user_removes_everything_of_theirs(store):
+    bob = store.get_or_create_user("bob@example.com")
+    ann = store.get_or_create_user("ann@example.com")
+    session = store.create_session(bob.id)
+    store.create_login_token("bob@example.com")
+    store.save_passage(bob.id, **passage())
+    store.save_passage(ann.id, **passage())
+
+    store.delete_user(bob.id)
+
+    assert store.session_user(session) is None
+    assert store.list_saved(bob.id) == []
+    assert (
+        store.login_requests_since("bob@example.com", db._now() - timedelta(hours=1))
+        == 0
+    )
+    with Session(store.engine) as s:
+        assert [u.email for u in s.exec(select(User))] == ["ann@example.com"]
+    assert len(store.list_saved(ann.id)) == 1

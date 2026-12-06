@@ -40,6 +40,10 @@ systemctl disable --now caddy   # until the Caddyfile is in place (step 5)
 # safety net for torch startup and traffic spikes
 fallocate -l 2G /swapfile && chmod 600 /swapfile && mkswap /swapfile && swapon /swapfile
 echo '/swapfile none swap sw 0 0' >> /etc/fstab
+# the privacy notice promises 14 days of server logs
+mkdir -p /etc/systemd/journald.conf.d
+printf '[Journal]\nMaxRetentionSec=14day\n' > /etc/systemd/journald.conf.d/retention.conf
+systemctl restart systemd-journald
 curl -LsSf https://astral.sh/uv/install.sh | sh
 git clone https://github.com/bbelderbos/askthecanon.git /root/classics
 cd /root/classics && /root/.local/bin/uv sync --no-dev

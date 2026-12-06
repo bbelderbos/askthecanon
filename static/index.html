@@ -399,6 +399,10 @@
         border-radius: 8px;
         color: var(--ink);
       }
+      .login-dialog .fine { font-size: 0.8rem; margin: 0.8rem 0 0; }
+      .login-dialog .fine a { color: var(--muted); }
+      .book-foot { text-align: center; margin: 2rem 0 0; }
+      .book-foot button { background: none; color: var(--muted); padding: 0; font-size: 0.8rem; text-decoration: underline; }
       .login-dialog .close { display: block; margin: 0.9rem auto 0; background: none; color: var(--muted); padding: 0.2rem; font-size: 0.85rem; }
       .book-head { display: flex; justify-content: space-between; align-items: baseline; gap: 1rem; margin: 0 0 1rem; }
       .book-head h2 { margin: 0; font-size: 1.5rem; }
@@ -545,6 +549,8 @@
         <a href="https://github.com/bbelderbos/askthecanon" target="_blank" rel="noopener">Source on GitHub</a>
         ·
         <a href="https://belderbos.dev/blog/semantic-search-without-a-vector-database/" target="_blank" rel="noopener">How it's built</a>
+        ·
+        <a href="/privacy">Privacy</a>
         <br>
         Built by <a href="https://belderbos.dev" target="_blank" rel="noopener">Bob Belderbos</a> — I coach developers to build &amp; ship apps like this.
         <br>
@@ -567,6 +573,7 @@
         <input id="loginEmail" type="email" placeholder="you@example.com" required autocomplete="email" />
         <button type="submit">Send link</button>
       </form>
+      <p class="fine">Your email is only used to sign you in. <a href="/privacy" target="_blank">Privacy</a></p>
       <button id="loginClose" class="close" type="button">Not now</button>
     </dialog>
 
@@ -1266,7 +1273,6 @@
             "beforeend",
             `<p class="status">Nothing kept yet. Ask a question and press Keep on a passage that speaks to you.</p>`
           );
-          return;
         }
         for (const s of saved) {
           const card = document.createElement("div");
@@ -1289,6 +1295,22 @@
           });
           results.appendChild(card);
         }
+        const foot = document.createElement("p");
+        foot.className = "book-foot";
+        foot.innerHTML = `<button type="button">Delete my account</button>`;
+        foot.querySelector("button").addEventListener("click", deleteAccount);
+        results.appendChild(foot);
+      }
+
+      async function deleteAccount() {
+        const ok = confirm("Delete your account and every passage you kept? This can't be undone.");
+        if (!ok) return;
+        const res = await fetch("/v1/me", { method: "DELETE" });
+        if (!res.ok) return alert("Couldn't delete the account. Try again.");
+        me = null;
+        keptTexts.clear();
+        accountBtn.textContent = "Log in";
+        resetSearch();
       }
 
       async function logout() {

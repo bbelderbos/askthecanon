@@ -36,9 +36,29 @@ def test_stats_empty_db_returns_zeros(store):
         "pdfs": 0,
         "reading_minutes": 0,
         "avg_read_seconds": 0,
+        "keeps": 0,
+        "signups": 0,
     }
     assert s["top_searches"] == []
     assert s["top_reads"] == []
+    assert s["top_kept"] == []
+
+
+def test_stats_counts_keeps_and_signups(store):
+    bob = store.get_or_create_user("bob@example.com")
+    ann = store.get_or_create_user("ann@example.com")
+    kept = {"query": "q", "author": "Plato", "title": "Republic", "label": "I"}
+    store.save_passage(bob.id, text="The unexamined life.", **kept)
+    store.save_passage(ann.id, text="The unexamined life.", **kept)
+    store.save_passage(ann.id, text="Another.", **kept)
+    s = store.stats()
+    assert (s["week"]["keeps"], s["week"]["signups"]) == (3, 2)
+    assert s["top_kept"][0] == {
+        "author": "Plato",
+        "title": "Republic",
+        "text": "The unexamined life.",
+        "n": 2,
+    }
 
 
 def test_stats_counts_each_event_type(store):
