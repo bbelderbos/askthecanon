@@ -119,3 +119,60 @@ def test_logout_ends_the_session(store, outbox, client):
     assert client.get("/v1/me").status_code == 401
     # the server forgot the session too, not just the browser
     assert db.session_user(stolen) is None
+
+
+def passage(**overrides) -> dict[str, str]:
+    return {
+        "query": "how to face death",
+        "author": "Montaigne",
+        "title": "Essays",
+        "label": "Chapter XIX",
+        "text": "To philosophise is to learn to die.",
+    } | overrides
+
+
+def test_saved_routes_require_login(store, client):
+    assert client.get("/v1/saved").status_code == 401
+    assert client.post("/v1/saved", json=passage()).status_code == 401
+    assert client.delete("/v1/saved/1").status_code == 401
+
+
+def test_save_then_list_passages(store, outbox, client):
+    log_in(client, outbox)
+    r = client.post("/v1/saved", json=passage())
+    assert r.status_code == 200
+    saved = r.json()
+    assert saved["text"] == "To philosophise is to learn to die."
+    assert client.get("/v1/saved").json() == [saved]
+
+
+def test_saving_twice_keeps_one(store, outbox, client):
+    log_in(client, outbox)
+    first = client.post("/v1/saved", json=passage()).json()
+    again = client.post("/v1/saved", json=passage()).json()
+    assert again["id"] == first["id"]
+    assert len(client.get("/v1/saved").json()) == 1
+
+
+def test_save_rejects_oversized_text(store, outbox, client):
+    log_in(client, outbox)
+    r = client.post("/v1/saved", json=passage(text="x" * 20_001))
+    assert r.status_code == 422
+
+
+def test_delete_saved_passage(store, outbox, client):
+    log_in(client, outbox)
+    saved = client.post("/v1/saved", json=passage()).json()
+    assert client.delete(f"/v1/saved/{saved['id']}").status_code == 204
+    assert client.get("/v1/saved").json() == []
+
+
+def test_cannot_see_or_delete_another_users_passage(store, outbox):
+    bob = TestClient(web.app, base_url="https://testserver")
+    ann = TestClient(web.app, base_url="https://testserver")
+    log_in(bob, outbox, "bob@example.com")
+    log_in(ann, outbox, "ann@example.com")
+    saved = bob.post("/v1/saved", json=passage()).json()
+    assert ann.get("/v1/saved").json() == []
+    assert ann.delete(f"/v1/saved/{saved['id']}").status_code == 404
+    assert len(bob.get("/v1/saved").json()) == 1

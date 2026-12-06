@@ -19,7 +19,7 @@ from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, Resp
 from fastapi.security import HTTPBasic, HTTPBasicCredentials
 from fastapi.staticfiles import StaticFiles
 from mdweaver import weave_pdf
-from pydantic import BaseModel, EmailStr
+from pydantic import BaseModel, EmailStr, Field
 from slowapi import Limiter, _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
 from slowapi.util import get_remote_address
@@ -35,10 +35,13 @@ from db import (
     consume_login_token,
     create_login_token,
     create_session,
+    delete_saved,
     delete_session,
     init_db,
+    list_saved,
     login_requests_since,
     record,
+    save_passage,
     session_user,
     stats,
 )
@@ -427,6 +430,45 @@ def logout(request: Request) -> Response:
     response = Response(status_code=status.HTTP_200_OK)
     response.delete_cookie(SESSION_COOKIE, httponly=True, secure=True, samesite="lax")
     return response
+
+
+class SavedIn(BaseModel):
+    query: str = Field(default="", max_length=500)
+    author: str = Field(default="", max_length=500)
+    title: str = Field(default="", max_length=500)
+    label: str = Field(default="", max_length=500)
+    # passages are ~250 words; the cap stops the table becoming free storage
+    text: str = Field(min_length=1, max_length=20_000)
+
+
+class SavedOut(SavedIn):
+    id: int
+    created_at: datetime
+
+
+@v1.get("/saved")
+def saved(user: User = Depends(current_user)) -> list[SavedOut]:
+    assert user.id is not None
+    return [
+        SavedOut.model_validate(s, from_attributes=True) for s in list_saved(user.id)
+    ]
+
+
+@v1.post("/saved")
+@limiter.limit(WRITE_LIMIT)
+def save(
+    request: Request, body: SavedIn, user: User = Depends(current_user)
+) -> SavedOut:
+    assert user.id is not None
+    kept = save_passage(user.id, **body.model_dump())
+    return SavedOut.model_validate(kept, from_attributes=True)
+
+
+@v1.delete("/saved/{saved_id}", status_code=status.HTTP_204_NO_CONTENT)
+def unsave(saved_id: int, user: User = Depends(current_user)) -> None:
+    assert user.id is not None
+    if not delete_saved(user.id, saved_id):
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "no such saved passage")
 
 
 app.include_router(v1)
