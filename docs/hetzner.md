@@ -66,6 +66,7 @@ ssh $HOST
 cat > /etc/classics.env <<EOF
 STATS_USER=admin
 STATS_PASSWORD=$(openssl rand -base64 24)
+RESEND_API_KEY=<resend key>   # login emails; without it links only go to the journal
 EOF
 chmod 600 /etc/classics.env   # the unit file is world-readable, so the secret lives here
 cat /etc/classics.env         # save the password in your password manager
