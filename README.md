@@ -1,12 +1,12 @@
-# classics
+# Ask the Canon
 
 <p align="center">
-  <img src="images/homepage.png" alt="classics UI header" width="100%" style="border-radius: 8px; border: 1px solid #30363d; max-width: 800px;">
+  <img src="images/homepage.png" alt="Ask the Canon UI header" width="100%" style="border-radius: 8px; border: 1px solid #30363d; max-width: 800px;">
 </p>
 
 Semantic search over a curated library of public-domain literature.
 
-**Write-up at [belderbos.dev/classics](https://belderbos.dev/classics/). Run it locally below.**
+**Live at [askthecanon.com](https://askthecanon.com). Write-up at [belderbos.dev/classics](https://belderbos.dev/classics/). Run it locally below.**
 
 Instead of grepping for words, you bring a *question* — "how should I deal with people who
 wrong me?" — and get the passages that mean that, ranked across every book in your library and
@@ -31,11 +31,11 @@ The library is just `library.txt`: a list of Gutenberg IDs you grow over time.
 
 The same core lives in `main.py` (chunk, embed, search) and is exposed two ways: the CLI above,
 and a thin FastAPI shell in `web.py` that serves a browser UI. The library matrix is loaded once
-and cached in memory; only the query is embedded per request. Searches and saved quotes are
-recorded to a local SQLite database (`classics.db`) via SQLModel.
+and cached in memory; only the query is embedded per request. Passage engagement (never the question), user accounts
+and kept passages live in a local SQLite database (`classics.db`) via SQLModel.
 
 <p align="center">
-  <img src="images/architecture.png" alt="Classics Architecture Diagram" width="100%" max-width="800px">
+  <img src="images/architecture.png" alt="Ask the Canon architecture diagram" width="100%" max-width="800px">
 </p>
 
 ## Quick start with Docker
@@ -79,9 +79,10 @@ anything. The first run downloads the ~420 MB embedding model and every book in 
 then embeds them — expect a while; it's much faster on Apple Silicon or a GPU. Later runs only
 build what changed.
 
-Search needs no config. The social pipeline (`publish.py`, `buffer.py`) does — see
+Search needs no config. Login emails need `RESEND_API_KEY`; without it the login link is
+printed to the server log, which is enough for local dev. The social pipeline (`publish.py`, `buffer.py`) does — see
 `.env.example` and [docs/social-pipeline.md](docs/social-pipeline.md). To host it yourself, see
-[docs/do.md](docs/do.md).
+[docs/hetzner.md](docs/hetzner.md).
 
 ## Usage
 
@@ -116,12 +117,15 @@ its citation. From there you can:
 - **Pick** several passages and **Download PDF** — a typeset A4 sheet of your question and the
   chosen excerpts, with the best-matching span underlined.
 - **Share as image** — render a single passage as a shareable card.
+- **Keep** a passage in your commonplace book. Logging in is a one-time email link (no
+  password); "My book" lists everything you kept, with the question that found it.
 
 <p align="center">
-  <img src="images/pdf-export.png" alt="A typeset Classics PDF: the question as a title, with cited passages and the matching span underlined" width="100%" style="border-radius: 8px; border: 1px solid #30363d; max-width: 800px;">
+  <img src="images/pdf-export.png" alt="A typeset Ask the Canon PDF: the question as a title, with cited passages and the matching span underlined" width="100%" style="border-radius: 8px; border: 1px solid #30363d; max-width: 800px;">
 </p>
 
-Searches and saved quotes are recorded to `classics.db` (SQLite).
+Which passages are shown, read and shared, plus kept passages, are recorded to `classics.db`
+(SQLite). Questions are never stored or logged.
 
 The repo ships a `Justfile` wrapping the common commands — run `just` to list them (`just server`,
 `just ask "..."`, `just reindex`, `just fetch <id>`, `just search ...`).

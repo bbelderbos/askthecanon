@@ -33,3 +33,14 @@ reindex: sync
 [group('search')]
 ask query *flags="": sync
     uv run main.py ask "{{ query }}" {{ flags }}
+
+# Pull, sync and restart on the server (ssh alias "atc" in ~/.ssh/config)
+[group('deploy')]
+deploy:
+    ssh atc 'cd /root/classics && git pull && /root/.local/bin/uv sync --no-dev && systemctl restart classics'
+
+# Upload the index to the server and restart (run 'just reindex' first)
+[group('deploy')]
+deploy-books:
+    rsync -az --delete --exclude '*.txt' books/ atc:/root/classics/books/
+    ssh atc systemctl restart classics
