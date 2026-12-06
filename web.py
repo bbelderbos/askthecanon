@@ -20,6 +20,7 @@ from fastapi.security import HTTPBasic, HTTPBasicCredentials
 from fastapi.staticfiles import StaticFiles
 from mdweaver import weave_pdf
 from pydantic import BaseModel, EmailStr, Field
+from sqlmodel import SQLModel
 from slowapi import Limiter, _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
 from slowapi.util import get_remote_address
@@ -46,7 +47,7 @@ from db import (
     session_user,
     stats,
 )
-from mail import send_login_link
+from mail import MailNotConfigured, send_login_link
 from main import (
     embed,
     Passage,
@@ -134,6 +135,12 @@ def require_stats_auth(creds: HTTPBasicCredentials = Depends(security)) -> None:
         )
 
 
+def track(request: Request, event: SQLModel) -> None:
+    # Global Privacy Control is the browser-level way to object to analytics
+    if request.headers.get("sec-gpc") != "1":
+        record(event)
+
+
 @cache
 def library() -> tuple[list[Passage], np.ndarray]:
     return load_library()
@@ -197,11 +204,12 @@ def ask(
         }
         for i, score in ranked
     ]
-    record(SearchEvent(query=q, results=json.dumps(shown)))
+    track(request, SearchEvent(query=q, results=json.dumps(shown)))
     t1 = time.perf_counter()
     logger.info(
-        "ask q=%r results=%d search=%.2fs",
-        q,
+        # never the question itself: it can reveal health, belief or grief
+        "ask chars=%d results=%d search=%.2fs",
+        len(q),
         len(ranked),
         t1 - t0,
     )
@@ -239,13 +247,14 @@ class QuoteIn(BaseModel):
 @v1.post("/quote")
 @limiter.limit(WRITE_LIMIT)
 def quote(request: Request, body: QuoteIn) -> dict[str, bool]:
-    record(
+    track(
+        request,
         QuoteEvent(
             query=body.query,
             author=body.author,
             title=body.title,
             text=body.text,
-        )
+        ),
     )
     return {"ok": True}
 
@@ -260,13 +269,14 @@ class ReadIn(BaseModel):
 @v1.post("/read")
 @limiter.limit(WRITE_LIMIT)
 def read(request: Request, body: ReadIn) -> dict[str, bool]:
-    record(
+    track(
+        request,
         ReadEvent(
             query=body.query,
             author=body.author,
             title=body.title,
             ms=body.ms,
-        )
+        ),
     )
     return {"ok": True}
 
@@ -346,7 +356,7 @@ def _slug(query: str) -> str:
 def pdf(request: Request, body: PdfIn) -> Response:
     document = _pdf_document(body.query, body.items)
     data = weave_pdf(document, PDF_CSS)
-    record(PdfEvent(query=body.query, passages=len(body.items)))
+    track(request, PdfEvent(query=body.query, passages=len(body.items)))
     return Response(
         content=data,
         media_type="application/pdf",
@@ -368,7 +378,7 @@ def login(request: Request, body: LoginIn) -> dict[str, bool]:
     token = create_login_token(body.email)
     try:
         send_login_link(body.email.lower(), f"{BASE_URL}/v1/login/{token}")
-    except requests.RequestException:
+    except (requests.RequestException, MailNotConfigured):
         logger.exception("failed to send login link")
         raise HTTPException(
             status.HTTP_503_SERVICE_UNAVAILABLE, "could not send the email, try again"

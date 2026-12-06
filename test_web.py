@@ -227,3 +227,29 @@ def test_ask_skips_books_changed_on_disk_since_startup(store, monkeypatch, tmp_p
 
     assert r.status_code == 200
     assert r.json() == []
+
+
+def test_ask_does_not_log_the_question(store, monkeypatch, tmp_path, caplog):
+    _fake_library(monkeypatch, tmp_path)
+    with caplog.at_level("INFO"):
+        TestClient(web.app).get("/v1/ask", params={"q": "my secret grief"})
+    assert "my secret grief" not in caplog.text
+
+
+def test_global_privacy_control_skips_recording(store, monkeypatch, tmp_path):
+    _fake_library(monkeypatch, tmp_path)
+    client = TestClient(web.app)
+    client.get("/v1/ask", params={"q": "nature"}, headers={"Sec-GPC": "1"})
+    client.post("/v1/read", json={"query": "q", "ms": 5}, headers={"Sec-GPC": "1"})
+    week = store.stats()["week"]
+    assert (week["queries"], week["reads"]) == (0, 0)
+
+
+def _fake_library(monkeypatch, tmp_path):
+    (tmp_path / "7.chunks.json").write_text('[{"label": "I", "text": "the woods"}]')
+    monkeypatch.setattr(main, "BOOKS_DIR", tmp_path)
+    main._book_texts.cache_clear()
+    np.save(tmp_path / "7.npy", np.zeros((1, 3), dtype=np.float16))
+    library = main.load_library()
+    monkeypatch.setattr(web, "library", lambda: library)
+    monkeypatch.setattr(web, "search_passages", lambda *a: [(0, 0.9)])

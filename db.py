@@ -6,13 +6,20 @@ from pathlib import Path
 
 from typing import Any
 
-from sqlalchemy import text
+from sqlalchemy import Engine, delete, text, update
 from sqlmodel import Field, Session, SQLModel, col, create_engine, func, select
 
 logger = logging.getLogger(__name__)
 
 DB_PATH = Path(__file__).parent / "classics.db"
-engine = create_engine(f"sqlite:///{DB_PATH}")
+
+
+def build_engine(path: Path) -> Engine:
+    # hide_parameters: a failed insert must not echo a question into the log
+    return create_engine(f"sqlite:///{path}", hide_parameters=True)
+
+
+engine = build_engine(DB_PATH)
 
 
 def _now() -> datetime:
@@ -90,6 +97,7 @@ class SavedPassage(SQLModel, table=True):
 
 
 LOGIN_TOKEN_TTL = timedelta(minutes=15)
+QUESTION_RETENTION = timedelta(days=30)
 SESSION_TTL = timedelta(days=30)
 
 
@@ -257,6 +265,30 @@ def delete_user(user_id: int) -> None:
         session.commit()
 
 
+def purge() -> None:
+    """Enforce the retention periods in static/privacy.html."""
+    # SQLite holds these datetimes naive (UTC)
+    now = _now().replace(tzinfo=None)
+    questions_before = now - QUESTION_RETENTION
+    with Session(engine) as session:
+        for model in (SearchEvent, QuoteEvent, ReadEvent, PdfEvent):
+            session.exec(
+                update(model)
+                .where(col(model.created_at) < questions_before, col(model.query) != "")
+                .values(query="")
+            )
+        session.exec(
+            delete(LoginToken).where(
+                col(LoginToken.created_at) < now - timedelta(days=1)
+            )
+        )
+        session.exec(delete(UserSession).where(col(UserSession.expires_at) < now))
+        session.commit()
+    logger.info(
+        "purged questions before %s, stale login tokens and sessions", questions_before
+    )
+
+
 def init_db() -> None:
     SQLModel.metadata.create_all(engine)
 
@@ -324,3 +356,8 @@ def stats() -> dict[str, Any]:
                 "LIMIT 10"
             ),
         }
+
+
+if __name__ == "__main__":
+    logging.basicConfig(level=logging.INFO)
+    purge()

@@ -44,5 +44,12 @@ def test_send_login_link_without_key_logs_instead(monkeypatch, caplog):
 
     monkeypatch.setattr(mail, "RESEND_API_KEY", "")
     monkeypatch.setattr(mail.requests, "post", fail)
-    mail.send_login_link("bob@example.com", "https://x/v1/login/abc")
-    assert "https://x/v1/login/abc" in caplog.text
+    mail.send_login_link("bob@example.com", "http://localhost:8000/v1/login/abc")
+    assert "http://localhost:8000/v1/login/abc" in caplog.text
+
+
+def test_send_login_link_without_key_refuses_live_links(monkeypatch, caplog):
+    monkeypatch.setattr(mail, "RESEND_API_KEY", "")
+    with pytest.raises(mail.MailNotConfigured):
+        mail.send_login_link("bob@example.com", "https://askthecanon.com/v1/login/abc")
+    assert "abc" not in caplog.text

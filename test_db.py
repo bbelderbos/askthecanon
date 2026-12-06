@@ -1,16 +1,23 @@
 from datetime import timedelta
 
 import pytest
-from sqlmodel import Session, create_engine, select
+from sqlmodel import Session, select
 
 import db
-from db import LoginToken, User
+from db import (
+    LoginToken,
+    PdfEvent,
+    QuoteEvent,
+    ReadEvent,
+    SearchEvent,
+    User,
+    UserSession,
+)
 
 
 @pytest.fixture
 def store(monkeypatch, tmp_path):
-    engine = create_engine(f"sqlite:///{tmp_path / 'test.db'}")
-    monkeypatch.setattr(db, "engine", engine)
+    monkeypatch.setattr(db, "engine", db.build_engine(tmp_path / "test.db"))
     db.init_db()
     return db
 
@@ -147,3 +154,48 @@ def test_delete_user_removes_everything_of_theirs(store):
     with Session(store.engine) as s:
         assert [u.email for u in s.exec(select(User))] == ["ann@example.com"]
     assert len(store.list_saved(ann.id)) == 1
+
+
+def test_purge_strips_questions_older_than_retention(store):
+    old = db._now() - db.QUESTION_RETENTION - timedelta(days=1)
+    store.record(SearchEvent(query="old worry", results="[]", created_at=old))
+    store.record(
+        QuoteEvent(query="old", author="a", title="t", text="x", created_at=old)
+    )
+    store.record(ReadEvent(query="old", author="a", title="t", ms=1, created_at=old))
+    store.record(PdfEvent(query="old", passages=1, created_at=old))
+    store.record(SearchEvent(query="fresh worry", results="[]"))
+
+    store.purge()
+
+    with Session(store.engine) as s:
+        queries = [
+            e.query
+            for model in (SearchEvent, QuoteEvent, ReadEvent, PdfEvent)
+            for e in s.exec(select(model))
+        ]
+    assert sorted(queries) == ["", "", "", "", "fresh worry"]
+    assert store.stats()["all_time"]["queries"] == 2
+
+
+def test_purge_removes_stale_login_tokens_and_expired_sessions(store, monkeypatch):
+    user = store.get_or_create_user("bob@example.com")
+    token = store.create_login_token("bob@example.com")
+    session = store.create_session(user.id)
+    later = db._now() + db.SESSION_TTL + timedelta(days=1)
+    monkeypatch.setattr(db, "_now", lambda: later)
+
+    store.purge()
+
+    with Session(store.engine) as s:
+        assert s.exec(select(LoginToken)).all() == []
+        assert s.exec(select(UserSession)).all() == []
+    assert store.consume_login_token(token) is None
+    assert store.session_user(session) is None
+
+
+def test_failed_insert_does_not_log_the_question(store, caplog):
+    store.record(SearchEvent(query="first", results="[]", id=1))
+    store.record(SearchEvent(query="my secret grief", results="[]", id=1))
+    assert "failed to record" in caplog.text
+    assert "my secret grief" not in caplog.text

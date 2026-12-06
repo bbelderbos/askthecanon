@@ -129,6 +129,8 @@ Locally, point `CARDS_RSYNC_DEST` (social pipeline config) at the new IP.
 ssh $HOST
 mkdir -p /root/backups
 (crontab -l 2>/dev/null; echo '0 3 * * * sqlite3 /root/classics/classics.db ".backup /root/backups/classics-$(date +\%F).db" && find /root/backups -mtime +14 -delete') | crontab -
+# retention periods promised in static/privacy.html (questions 30 days, stale tokens/sessions)
+(crontab -l 2>/dev/null; echo '30 3 * * * cd /root/classics && /root/.local/bin/uv run python db.py') | crontab -
 crontab -l   # confirm
 ```
 

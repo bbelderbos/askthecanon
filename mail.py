@@ -18,9 +18,18 @@ It works once and expires in 15 minutes. If you didn't ask for it, ignore this e
 """
 
 
+class MailNotConfigured(RuntimeError):
+    pass
+
+
+LOCAL_PREFIXES = ("http://localhost", "http://127.0.0.1")
+
+
 def send_login_link(to: str, link: str) -> None:
     if not RESEND_API_KEY:
-        # local dev without Resend: the link goes to the server log instead
+        if not link.startswith(LOCAL_PREFIXES):
+            # never fall back to logging a live login link
+            raise MailNotConfigured("RESEND_API_KEY is not set")
         logger.warning("RESEND_API_KEY not set; login link for %s: %s", to, link)
         return
     response = requests.post(
