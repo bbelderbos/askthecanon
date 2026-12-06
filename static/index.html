@@ -357,6 +357,53 @@
       .overlay img { max-width: min(92vw, 540px); max-height: 70vh; border-radius: 8px; box-shadow: 0 10px 40px rgba(0, 0, 0, 0.4); }
       .overlay .row { display: flex; gap: 0.7rem; }
       .overlay .ghost { background: transparent; border: 1px solid rgba(255, 255, 255, 0.5); }
+      .account-btn {
+        position: fixed;
+        top: 1rem;
+        right: 4rem;
+        height: 2.4rem;
+        padding: 0 0.9rem;
+        font-size: 0.85rem;
+        background: var(--card);
+        color: var(--accent);
+        border: 1px solid var(--rule);
+        border-radius: 999px;
+        z-index: 50;
+      }
+      .account-btn:hover { border-color: var(--accent); }
+      @media (max-width: 600px) {
+        .wrap { padding-top: 4rem; }
+        .cite { flex-wrap: wrap; }
+      }
+      .keep-btn.kept { background: var(--pill); border-color: var(--accent); }
+      .login-dialog {
+        max-width: 26rem;
+        width: calc(100% - 2rem);
+        background: var(--card);
+        color: var(--ink);
+        border: 1px solid var(--rule);
+        border-radius: 10px;
+        padding: 1.4rem 1.5rem;
+      }
+      .login-dialog::backdrop { background: rgba(0, 0, 0, 0.45); }
+      .login-dialog h2 { margin: 0 0 0.4rem; font-size: 1.3rem; }
+      .login-dialog p { color: var(--muted); margin: 0 0 1rem; font-size: 0.92rem; }
+      .login-dialog form { margin: 0; }
+      .login-dialog input[type="email"] {
+        flex: 1;
+        min-width: 0;
+        padding: 0.7rem 0.9rem;
+        font: inherit;
+        background: var(--paper);
+        border: 1px solid var(--rule);
+        border-radius: 8px;
+        color: var(--ink);
+      }
+      .login-dialog .close { display: block; margin: 0.9rem auto 0; background: none; color: var(--muted); padding: 0.2rem; font-size: 0.85rem; }
+      .book-head { display: flex; justify-content: space-between; align-items: baseline; gap: 1rem; margin: 0 0 1rem; }
+      .book-head h2 { margin: 0; font-size: 1.5rem; }
+      .book-head button { background: none; color: var(--muted); padding: 0; font-size: 0.85rem; }
+      .asked { color: var(--muted); font-style: italic; font-size: 0.85rem; margin: 0.4rem 0 0.8rem; }
     </style>
     <script>
       // apply theme before paint to avoid a flash
@@ -370,6 +417,7 @@
     <script src="https://checkpulse.fly.dev/script.js"></script>
   </head>
   <body>
+    <button id="accountBtn" class="account-btn" type="button">Log in</button>
     <button id="themeToggle" class="theme-toggle" aria-label="Toggle dark mode" title="Toggle dark mode">☾</button>
     <div class="wrap">
       <header>
@@ -512,6 +560,16 @@
       <button id="exportClear" class="export-x" type="button" aria-label="Clear selection" title="Clear selection">×</button>
     </div>
 
+    <dialog id="loginDialog" class="login-dialog">
+      <h2>Keep your passages</h2>
+      <p id="loginMsg">Save passages to your own commonplace book. We'll email you a login link, no password needed.</p>
+      <form id="loginForm">
+        <input id="loginEmail" type="email" placeholder="you@example.com" required autocomplete="email" />
+        <button type="submit">Send link</button>
+      </form>
+      <button id="loginClose" class="close" type="button">Not now</button>
+    </dialog>
+
     <div id="overlay" class="overlay" hidden>
       <img id="overlayImg" alt="shareable quote" />
       <div class="row">
@@ -591,8 +649,11 @@
 
       // restore results from a ?q= link, and keep back/forward in sync
       function applyUrl() {
-        const q = new URLSearchParams(location.search).get("q");
-        if (q) {
+        const params = new URLSearchParams(location.search);
+        const q = params.get("q");
+        if (params.get("view") === "book") {
+          showBook();
+        } else if (q) {
           input.value = q;
           search(q);
         } else {
@@ -669,6 +730,7 @@
               <div class="cite">
                 <span class="where">${escapeHtml(m.cite)}</span>
                 <span class="actions">
+                  <button class="copy-btn keep-btn" type="button">Keep</button>
                   <button class="copy-btn" type="button">Copy</button>
                   <label class="pick-label"><input type="checkbox" class="pick" /> PDF</label>
                 </span>
@@ -692,8 +754,11 @@
             }
           });
           card.querySelector(".actions").addEventListener("click", (e) => e.stopPropagation());
-          const copyBtn = card.querySelector(".copy-btn");
+          const copyBtn = card.querySelector(".copy-btn:not(.keep-btn)");
           copyBtn.addEventListener("click", () => copyFragment(m, copyBtn));
+          const keepBtn = card.querySelector(".keep-btn");
+          markKept(keepBtn, keptTexts.has(m.text));
+          keepBtn.addEventListener("click", () => keep(m, keepBtn));
           card.querySelector(".pick").addEventListener("change", (e) => {
             if (e.target.checked) selected.add(m);
             else selected.delete(m);
@@ -1092,7 +1157,170 @@
         return t.replace(/\[\d+\]/g, "").replace(/_([^_]+)_/g, "$1");
       }
 
-      applyUrl(); // reproduce a shared ?q= link on load
+      // --- accounts and the commonplace book ---
+      const accountBtn = document.getElementById("accountBtn");
+      const loginDialog = document.getElementById("loginDialog");
+      const loginForm = document.getElementById("loginForm");
+      const loginMsg = document.getElementById("loginMsg");
+      const PENDING_KEY = "atc-pending-keep";
+      let me = null;
+      const keptTexts = new Set();
+
+      function itemFrom(m) {
+        return { query: activeQuery, author: m.author, title: m.title, label: m.label || "", text: m.text };
+      }
+
+      function markKept(btn, kept) {
+        btn.classList.toggle("kept", kept);
+        btn.textContent = kept ? "Kept ✓" : "Keep";
+      }
+
+      async function saveItem(item) {
+        const res = await fetch("/v1/saved", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(item),
+        });
+        if (!res.ok) throw new Error(`save failed: ${res.status}`);
+        keptTexts.add(item.text);
+      }
+
+      async function keep(m, btn) {
+        if (!me) {
+          // the login link opens in a new tab; remember what they wanted to keep
+          localStorage.setItem(PENDING_KEY, JSON.stringify(itemFrom(m)));
+          openLogin();
+          return;
+        }
+        try {
+          await saveItem(itemFrom(m));
+          markKept(btn, true);
+        } catch {
+          flash(btn, "Try again");
+        }
+      }
+
+      function openLogin(message) {
+        loginMsg.textContent =
+          message || "Save passages to your own commonplace book. We'll email you a login link, no password needed.";
+        loginForm.hidden = false;
+        loginDialog.showModal();
+      }
+
+      loginForm.addEventListener("submit", async (e) => {
+        e.preventDefault();
+        const email = document.getElementById("loginEmail").value.trim();
+        const btn = loginForm.querySelector("button");
+        btn.disabled = true;
+        try {
+          const res = await fetch("/v1/login", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ email }),
+          });
+          if (res.status === 422) {
+            loginMsg.textContent = "That doesn't look like an email address.";
+          } else if (!res.ok) {
+            loginMsg.textContent = "Couldn't send the email right now. Try again in a minute.";
+          } else {
+            loginMsg.textContent = `Check ${email} for your login link. It expires in 15 minutes.`;
+            loginForm.hidden = true;
+          }
+        } catch {
+          loginMsg.textContent = "Couldn't reach the server. Try again.";
+        } finally {
+          btn.disabled = false;
+        }
+      });
+      document.getElementById("loginClose").addEventListener("click", () => loginDialog.close());
+
+      accountBtn.addEventListener("click", () => {
+        if (!me) return openLogin();
+        history.pushState({}, "", "?view=book");
+        showBook();
+      });
+
+      async function loadSaved() {
+        const res = await fetch("/v1/saved");
+        return res.ok ? res.json() : [];
+      }
+
+      async function showBook() {
+        document.getElementById("pitch").hidden = true;
+        input.value = "";
+        activeQuery = "";
+        if (!me) {
+          results.innerHTML = `<p class="status">Log in to see your commonplace book.</p>`;
+          openLogin();
+          return;
+        }
+        const saved = await loadSaved();
+        results.innerHTML = `
+          <div class="book-head">
+            <h2>Your commonplace book</h2>
+            <button id="logoutBtn" type="button">Log out ${escapeHtml(me.email)}</button>
+          </div>`;
+        document.getElementById("logoutBtn").addEventListener("click", logout);
+        if (!saved.length) {
+          results.insertAdjacentHTML(
+            "beforeend",
+            `<p class="status">Nothing kept yet. Ask a question and press Keep on a passage that speaks to you.</p>`
+          );
+          return;
+        }
+        for (const s of saved) {
+          const card = document.createElement("div");
+          card.className = "card";
+          const where = [humanize(s.author), s.title].filter(Boolean).join(", ");
+          const paras = paragraphize(s.text).map((p) => `<p>${enrich(p)}</p>`).join("");
+          card.innerHTML = `
+            <div class="cite">
+              <span class="where">${escapeHtml(where)}${s.label ? ` · ${escapeHtml(s.label)}` : ""}</span>
+              <span class="actions"><button class="copy-btn" type="button">Remove</button></span>
+            </div>
+            ${s.query ? `<p class="asked">You asked: ${escapeHtml(s.query)}</p>` : ""}
+            ${paras}`;
+          card.querySelector("button").addEventListener("click", async () => {
+            const res = await fetch(`/v1/saved/${s.id}`, { method: "DELETE" });
+            if (res.ok || res.status === 404) {
+              keptTexts.delete(s.text);
+              card.remove();
+            }
+          });
+          results.appendChild(card);
+        }
+      }
+
+      async function logout() {
+        await fetch("/v1/logout", { method: "POST" });
+        me = null;
+        keptTexts.clear();
+        accountBtn.textContent = "Log in";
+        resetSearch();
+      }
+
+      async function initAccount() {
+        const params = new URLSearchParams(location.search);
+        if (params.get("login") === "expired") {
+          history.replaceState({}, "", location.pathname);
+          openLogin("That login link has expired or was already used. Get a fresh one:");
+        }
+        const res = await fetch("/v1/me");
+        if (!res.ok) return;
+        me = await res.json();
+        accountBtn.textContent = "My book";
+        const pending = localStorage.getItem(PENDING_KEY);
+        if (pending) {
+          localStorage.removeItem(PENDING_KEY);
+          try {
+            await saveItem(JSON.parse(pending));
+            history.replaceState({}, "", "?view=book");
+          } catch {}
+        }
+        (await loadSaved()).forEach((s) => keptTexts.add(s.text));
+      }
+
+      initAccount().finally(applyUrl); // then reproduce a shared ?q= link
 </script>
   </body>
 </html>
