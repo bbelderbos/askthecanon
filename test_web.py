@@ -39,7 +39,6 @@ def test_stats_empty_db_returns_zeros(store):
         "keeps": 0,
         "signups": 0,
     }
-    assert s["top_searches"] == []
     assert s["top_reads"] == []
     assert s["top_kept"] == []
 
@@ -47,7 +46,7 @@ def test_stats_empty_db_returns_zeros(store):
 def test_stats_counts_keeps_and_signups(store):
     bob = store.get_or_create_user("bob@example.com")
     ann = store.get_or_create_user("ann@example.com")
-    kept = {"query": "q", "author": "Plato", "title": "Republic", "label": "I"}
+    kept = {"author": "Plato", "title": "Republic", "label": "I"}
     store.save_passage(bob.id, text="The unexamined life.", **kept)
     store.save_passage(ann.id, text="The unexamined life.", **kept)
     store.save_passage(ann.id, text="Another.", **kept)
@@ -81,15 +80,6 @@ def test_stats_reading_time_converts_ms(store):
     week = store.stats()["week"]
     assert week["reading_minutes"] == 2.0  # (30s + 90s) / 60
     assert week["avg_read_seconds"] == 60.0
-
-
-def test_stats_top_searches_ranked_by_count(store):
-    for _ in range(3):
-        store.record(SearchEvent(query="on death", results="[]"))
-    store.record(SearchEvent(query="on hope", results="[]"))
-    top = store.stats()["top_searches"]
-    assert top[0] == {"query": "on death", "n": 3}
-    assert {"query": "on hope", "n": 1} in top
 
 
 def test_stats_top_reads_needs_three_reads_and_sorts_by_dwell(store):
@@ -253,3 +243,23 @@ def _fake_library(monkeypatch, tmp_path):
     library = main.load_library()
     monkeypatch.setattr(web, "library", lambda: library)
     monkeypatch.setattr(web, "search_passages", lambda *a: [(0, 0.9)])
+
+
+def test_no_endpoint_stores_the_question(store, monkeypatch, tmp_path):
+    _fake_library(monkeypatch, tmp_path)
+    monkeypatch.setattr(web, "weave_pdf", lambda doc, css: b"%PDF-")
+    client = TestClient(web.app)
+    secret = "my secret grief"
+    client.get("/v1/ask", params={"q": secret})
+    client.post(
+        "/v1/read", json={"query": secret, "author": "a", "title": "t", "ms": 5}
+    )
+    client.post("/v1/quote", json={"query": secret, "text": "x"})
+    client.post("/v1/pdf", json={"query": secret, "items": [{"text": "x"}]})
+    with db.engine.connect() as conn:
+        dump = [
+            conn.exec_driver_sql(f"SELECT * FROM {t}").fetchall()
+            for t in ("searchevent", "readevent", "quoteevent", "pdfevent")
+        ]
+    assert all(dump), "each endpoint should still record its event"
+    assert secret not in str(dump)

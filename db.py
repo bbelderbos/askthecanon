@@ -28,7 +28,9 @@ def _now() -> datetime:
 
 class SearchEvent(SQLModel, table=True):
     id: int | None = Field(default=None, primary_key=True)
-    query: str
+    # questions are never stored (they can reveal health or belief); the column
+    # stays, always empty, so existing databases need no migration
+    query: str = ""
     # JSON: [{"id", "label", "offset", "score"}, ...] of the shown passages
     results: str
     created_at: datetime = Field(default_factory=_now)
@@ -36,7 +38,7 @@ class SearchEvent(SQLModel, table=True):
 
 class QuoteEvent(SQLModel, table=True):
     id: int | None = Field(default=None, primary_key=True)
-    query: str
+    query: str = ""  # always empty, see SearchEvent
     author: str
     title: str
     text: str
@@ -45,14 +47,14 @@ class QuoteEvent(SQLModel, table=True):
 
 class PdfEvent(SQLModel, table=True):
     id: int | None = Field(default=None, primary_key=True)
-    query: str
+    query: str = ""  # always empty, see SearchEvent
     passages: int
     created_at: datetime = Field(default_factory=_now)
 
 
 class ReadEvent(SQLModel, table=True):
     id: int | None = Field(default=None, primary_key=True)
-    query: str
+    query: str = ""  # always empty, see SearchEvent
     author: str
     title: str
     # dwell time on an expanded passage, in milliseconds
@@ -87,7 +89,6 @@ class UserSession(SQLModel, table=True):
 class SavedPassage(SQLModel, table=True):
     id: int | None = Field(default=None, primary_key=True)
     user_id: int = Field(foreign_key="user.id", index=True)
-    query: str
     author: str
     title: str
     label: str
@@ -97,7 +98,6 @@ class SavedPassage(SQLModel, table=True):
 
 
 LOGIN_TOKEN_TTL = timedelta(minutes=15)
-QUESTION_RETENTION = timedelta(days=30)
 SESSION_TTL = timedelta(days=30)
 
 
@@ -201,7 +201,7 @@ def delete_session(token: str) -> None:
 
 
 def save_passage(
-    user_id: int, query: str, author: str, title: str, label: str, text: str
+    user_id: int, author: str, title: str, label: str, text: str
 ) -> SavedPassage:
     with Session(engine) as session:
         existing = session.exec(
@@ -216,7 +216,6 @@ def save_passage(
             return existing
         saved = SavedPassage(
             user_id=user_id,
-            query=query,
             author=author,
             title=title,
             label=label,
@@ -269,14 +268,10 @@ def purge() -> None:
     """Enforce the retention periods in static/privacy.html."""
     # SQLite holds these datetimes naive (UTC)
     now = _now().replace(tzinfo=None)
-    questions_before = now - QUESTION_RETENTION
     with Session(engine) as session:
+        # catches rows from before questions stopped being stored, or from a backup
         for model in (SearchEvent, QuoteEvent, ReadEvent, PdfEvent):
-            session.exec(
-                update(model)
-                .where(col(model.created_at) < questions_before, col(model.query) != "")
-                .values(query="")
-            )
+            session.exec(update(model).where(col(model.query) != "").values(query=""))
         session.exec(
             delete(LoginToken).where(
                 col(LoginToken.created_at) < now - timedelta(days=1)
@@ -284,9 +279,7 @@ def purge() -> None:
         )
         session.exec(delete(UserSession).where(col(UserSession.expires_at) < now))
         session.commit()
-    logger.info(
-        "purged questions before %s, stale login tokens and sessions", questions_before
-    )
+    logger.info("purged stored questions, stale login tokens and sessions")
 
 
 def init_db() -> None:
@@ -340,10 +333,6 @@ def stats() -> dict[str, Any]:
         return {
             "week": week,
             "all_time": counts(""),
-            "top_searches": rows(
-                f"SELECT query, count(*) AS n FROM searchevent "
-                f"WHERE created_at >= {WEEK} GROUP BY query ORDER BY n DESC, query LIMIT 15"
-            ),
             "top_reads": rows(
                 f"SELECT author, title, count(*) AS reads, "
                 f"round(avg(ms) / 1000.0, 1) AS avg_seconds FROM readevent "

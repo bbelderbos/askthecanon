@@ -31,8 +31,8 @@ The library is just `library.txt`: a list of Gutenberg IDs you grow over time.
 
 The same core lives in `main.py` (chunk, embed, search) and is exposed two ways: the CLI above,
 and a thin FastAPI shell in `web.py` that serves a browser UI. The library matrix is loaded once
-and cached in memory; only the query is embedded per request. Searches, shares, user accounts and
-kept passages live in a local SQLite database (`classics.db`) via SQLModel.
+and cached in memory; only the query is embedded per request. Passage engagement (never the question), user accounts
+and kept passages live in a local SQLite database (`classics.db`) via SQLModel.
 
 <p align="center">
   <img src="images/architecture.png" alt="Ask the Canon architecture diagram" width="100%" max-width="800px">
@@ -124,7 +124,8 @@ its citation. From there you can:
   <img src="images/pdf-export.png" alt="A typeset Ask the Canon PDF: the question as a title, with cited passages and the matching span underlined" width="100%" style="border-radius: 8px; border: 1px solid #30363d; max-width: 800px;">
 </p>
 
-Searches, shares and kept passages are recorded to `classics.db` (SQLite).
+Which passages are shown, read and shared, plus kept passages, are recorded to `classics.db`
+(SQLite). Questions are never stored or logged.
 
 The repo ships a `Justfile` wrapping the common commands — run `just` to list them (`just server`,
 `just ask "..."`, `just reindex`, `just fetch <id>`, `just search ...`).

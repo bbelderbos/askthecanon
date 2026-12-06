@@ -204,7 +204,7 @@ def ask(
         }
         for i, score in ranked
     ]
-    track(request, SearchEvent(query=q, results=json.dumps(shown)))
+    track(request, SearchEvent(results=json.dumps(shown)))
     t1 = time.perf_counter()
     logger.info(
         # never the question itself: it can reveal health, belief or grief
@@ -238,7 +238,6 @@ def ask(
 
 
 class QuoteIn(BaseModel):
-    query: str = ""
     author: str = ""
     title: str = ""
     text: str
@@ -250,7 +249,6 @@ def quote(request: Request, body: QuoteIn) -> dict[str, bool]:
     track(
         request,
         QuoteEvent(
-            query=body.query,
             author=body.author,
             title=body.title,
             text=body.text,
@@ -260,7 +258,6 @@ def quote(request: Request, body: QuoteIn) -> dict[str, bool]:
 
 
 class ReadIn(BaseModel):
-    query: str = ""
     author: str = ""
     title: str = ""
     ms: int
@@ -272,7 +269,6 @@ def read(request: Request, body: ReadIn) -> dict[str, bool]:
     track(
         request,
         ReadEvent(
-            query=body.query,
             author=body.author,
             title=body.title,
             ms=body.ms,
@@ -356,7 +352,7 @@ def _slug(query: str) -> str:
 def pdf(request: Request, body: PdfIn) -> Response:
     document = _pdf_document(body.query, body.items)
     data = weave_pdf(document, PDF_CSS)
-    track(request, PdfEvent(query=body.query, passages=len(body.items)))
+    track(request, PdfEvent(passages=len(body.items)))
     return Response(
         content=data,
         media_type="application/pdf",
@@ -459,7 +455,6 @@ def logout(request: Request) -> Response:
 
 
 class SavedIn(BaseModel):
-    query: str = Field(default="", max_length=500)
     author: str = Field(default="", max_length=500)
     title: str = Field(default="", max_length=500)
     label: str = Field(default="", max_length=500)

@@ -123,7 +123,6 @@ def test_logout_ends_the_session(store, outbox, client):
 
 def passage(**overrides) -> dict[str, str]:
     return {
-        "query": "how to face death",
         "author": "Montaigne",
         "title": "Essays",
         "label": "Chapter XIX",
@@ -195,3 +194,20 @@ def test_privacy_page_is_served(client):
     r = client.get("/privacy")
     assert r.status_code == 200
     assert "Privacy" in r.text
+
+
+def test_kept_passage_never_stores_the_question(store, outbox, client):
+    log_in(client, outbox)
+    saved = client.post(
+        "/v1/saved", json=passage() | {"query": "my secret grief"}
+    ).json()
+    assert "query" not in saved
+    with db.engine.connect() as conn:
+        rows = conn.exec_driver_sql("SELECT * FROM savedpassage").fetchall()
+    assert "my secret grief" not in str(rows)
+
+
+def test_home_page_loads_no_third_party_analytics_and_hides_referrer_query(client):
+    html = client.get("/").text
+    assert "checkpulse" not in html
+    assert '<meta name="referrer" content="strict-origin-when-cross-origin"' in html

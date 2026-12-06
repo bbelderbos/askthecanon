@@ -24,7 +24,6 @@ def store(monkeypatch, tmp_path):
 
 def passage(**overrides) -> dict[str, str]:
     return {
-        "query": "how to face death",
         "author": "Montaigne",
         "title": "Essays",
         "label": "Chapter XIX",
@@ -114,7 +113,7 @@ def test_save_passage_lists_newest_first(store):
 def test_saving_same_passage_twice_keeps_one(store):
     user = store.get_or_create_user("bob@example.com")
     first = store.save_passage(user.id, **passage())
-    again = store.save_passage(user.id, **passage(query="a different question"))
+    again = store.save_passage(user.id, **passage(label="another label"))
     assert again.id == first.id
     assert len(store.list_saved(user.id)) == 1
 
@@ -156,15 +155,13 @@ def test_delete_user_removes_everything_of_theirs(store):
     assert len(store.list_saved(ann.id)) == 1
 
 
-def test_purge_strips_questions_older_than_retention(store):
-    old = db._now() - db.QUESTION_RETENTION - timedelta(days=1)
+def test_purge_blanks_every_stored_question(store):
+    # legacy rows, or rows brought back by restoring an old backup
+    old = db._now() - timedelta(days=90)
     store.record(SearchEvent(query="old worry", results="[]", created_at=old))
-    store.record(
-        QuoteEvent(query="old", author="a", title="t", text="x", created_at=old)
-    )
-    store.record(ReadEvent(query="old", author="a", title="t", ms=1, created_at=old))
-    store.record(PdfEvent(query="old", passages=1, created_at=old))
-    store.record(SearchEvent(query="fresh worry", results="[]"))
+    store.record(QuoteEvent(query="worry", author="a", title="t", text="x"))
+    store.record(ReadEvent(query="worry", author="a", title="t", ms=1))
+    store.record(PdfEvent(query="worry", passages=1))
 
     store.purge()
 
@@ -174,8 +171,8 @@ def test_purge_strips_questions_older_than_retention(store):
             for model in (SearchEvent, QuoteEvent, ReadEvent, PdfEvent)
             for e in s.exec(select(model))
         ]
-    assert sorted(queries) == ["", "", "", "", "fresh worry"]
-    assert store.stats()["all_time"]["queries"] == 2
+    assert queries == ["", "", "", ""]
+    assert store.stats()["all_time"]["queries"] == 1
 
 
 def test_purge_removes_stale_login_tokens_and_expired_sessions(store, monkeypatch):

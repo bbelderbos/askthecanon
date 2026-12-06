@@ -97,10 +97,6 @@
 
     <div class="tables">
       <div>
-        <h2>Top searches</h2>
-        <div id="searches"></div>
-      </div>
-      <div>
         <h2>Most-lingered passages</h2>
         <div id="reads"></div>
       </div>
@@ -153,12 +149,6 @@
         const a = d.all_time;
         document.getElementById("alltime").textContent =
           `All time — ${a.queries} questions · ${a.reads} reads · ${a.reading_minutes} reading minutes · ${a.shares} shares · ${a.pdfs} PDFs · ${a.keeps} kept · ${a.signups} accounts`;
-        table(
-          "searches",
-          d.top_searches,
-          (r) => `<tr><td>${esc(r.query)}</td><td class="c">${r.n}</td></tr>`,
-          "No searches yet."
-        );
         table(
           "reads",
           d.top_reads,

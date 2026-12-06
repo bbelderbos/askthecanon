@@ -409,7 +409,6 @@
       .book-head { display: flex; justify-content: space-between; align-items: baseline; gap: 1rem; margin: 0 0 1rem; }
       .book-head h2 { margin: 0; font-size: 1.5rem; }
       .book-head button { background: none; color: var(--muted); padding: 0; font-size: 0.85rem; }
-      .asked { color: var(--muted); font-style: italic; font-size: 0.85rem; margin: 0.4rem 0 0.8rem; }
     </style>
     <script>
       // apply theme before paint to avoid a flash
@@ -419,8 +418,8 @@
         if (dark) document.documentElement.dataset.theme = "dark";
       })();
     </script>
-    <!-- checkpulse: privacy-first analytics -->
-    <script src="https://checkpulse.fly.dev/script.js"></script>
+    <!-- outbound links get the origin only, never the ?q= question -->
+    <meta name="referrer" content="strict-origin-when-cross-origin" />
   </head>
   <body>
     <button id="accountBtn" class="account-btn" type="button">Log in</button>
@@ -452,7 +451,7 @@
         Ask timeless human questions in plain words — death, love, fear, meaning, ambition.
       </p>
       <p class="hint promise">
-        Your questions are yours: searched on this server, never sent to an AI service.
+        Your questions are yours: searched on this server, never stored, never sent to an AI service.
         No account needed, no ads, no profiling. <a href="/privacy">Privacy</a>
       </p>
 
@@ -841,11 +840,11 @@
         if (isTouch) window.getSelection()?.removeAllRanges();
       });
 
-      function logQuote({ text, author, title, query }) {
+      function logQuote({ text, author, title }) {
         fetch("/v1/quote", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ text, author, title, query }),
+          body: JSON.stringify({ text, author, title }),
         }).catch(() => {});
       }
 
@@ -857,7 +856,6 @@
         const ms = Math.round(performance.now() - openedAt);
         if (ms < 1000) return; // ignore accidental opens
         const body = JSON.stringify({
-          query: activeQuery,
           author: full.dataset.author,
           title: full.dataset.title,
           ms,
@@ -1070,7 +1068,7 @@
           ?.writeText(payload)
           .then(() => {
             flash(btn, "Copied ✓");
-            logQuote({ text: m.text, author: m.author, title: m.title, query: activeQuery });
+            logQuote({ text: m.text, author: m.author, title: m.title });
           })
           .catch(() => flash(btn, "Copy failed"));
       }
@@ -1178,7 +1176,7 @@
       const keptTexts = new Set();
 
       function itemFrom(m) {
-        return { query: activeQuery, author: m.author, title: m.title, label: m.label || "", text: m.text };
+        return { author: m.author, title: m.title, label: m.label || "", text: m.text };
       }
 
       function markKept(btn, kept) {
@@ -1288,7 +1286,6 @@
               <span class="where">${escapeHtml(where)}${s.label ? ` · ${escapeHtml(s.label)}` : ""}</span>
               <span class="actions"><button class="copy-btn" type="button">Remove</button></span>
             </div>
-            ${s.query ? `<p class="asked">You asked: ${escapeHtml(s.query)}</p>` : ""}
             ${paras}`;
           card.querySelector("button").addEventListener("click", async () => {
             const res = await fetch(`/v1/saved/${s.id}`, { method: "DELETE" });
