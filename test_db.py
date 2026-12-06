@@ -4,7 +4,7 @@ import pytest
 from sqlmodel import Session, create_engine, select
 
 import db
-from db import LoginToken
+from db import LoginToken, User
 
 
 @pytest.fixture
@@ -33,23 +33,26 @@ def test_get_or_create_user_normalizes_email(store):
 
 
 def test_login_token_logs_in_once(store):
-    user = store.get_or_create_user("bob@example.com")
-    token = store.create_login_token(user.id)
-    assert store.consume_login_token(token).id == user.id
+    token = store.create_login_token("Bob@Example.com")
+    assert store.consume_login_token(token).email == "bob@example.com"
     assert store.consume_login_token(token) is None
 
 
+def test_requesting_a_login_creates_no_user(store):
+    store.create_login_token("bob@example.com")
+    with Session(store.engine) as session:
+        assert session.exec(select(User)).all() == []
+
+
 def test_login_token_is_stored_hashed(store):
-    user = store.get_or_create_user("bob@example.com")
-    token = store.create_login_token(user.id)
+    token = store.create_login_token("bob@example.com")
     with Session(store.engine) as session:
         stored = session.exec(select(LoginToken)).one()
     assert token not in stored.token_hash
 
 
 def test_expired_login_token_is_rejected(store, monkeypatch):
-    user = store.get_or_create_user("bob@example.com")
-    token = store.create_login_token(user.id)
+    token = store.create_login_token("bob@example.com")
     later = db._now() + db.LOGIN_TOKEN_TTL + timedelta(seconds=1)
     monkeypatch.setattr(db, "_now", lambda: later)
     assert store.consume_login_token(token) is None
@@ -57,6 +60,37 @@ def test_expired_login_token_is_rejected(store, monkeypatch):
 
 def test_unknown_login_token_is_rejected(store):
     assert store.consume_login_token("nope") is None
+
+
+def test_login_requests_since_counts_recent_tokens_per_email(store):
+    start = db._now()
+    store.create_login_token("bob@example.com")
+    store.create_login_token("BOB@example.com")
+    store.create_login_token("ann@example.com")
+    assert store.login_requests_since("bob@example.com", start) == 2
+    later = start + timedelta(hours=2)
+    assert store.login_requests_since("bob@example.com", later) == 0
+
+
+def test_session_resolves_to_its_user(store):
+    user = store.get_or_create_user("bob@example.com")
+    token = store.create_session(user.id)
+    assert store.session_user(token).id == user.id
+
+
+def test_deleted_session_no_longer_resolves(store):
+    user = store.get_or_create_user("bob@example.com")
+    token = store.create_session(user.id)
+    store.delete_session(token)
+    assert store.session_user(token) is None
+
+
+def test_expired_session_is_rejected(store, monkeypatch):
+    user = store.get_or_create_user("bob@example.com")
+    token = store.create_session(user.id)
+    later = db._now() + db.SESSION_TTL + timedelta(seconds=1)
+    monkeypatch.setattr(db, "_now", lambda: later)
+    assert store.session_user(token) is None
 
 
 def test_save_passage_lists_newest_first(store):

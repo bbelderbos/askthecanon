@@ -5,33 +5,44 @@ import os
 import re
 import secrets
 import time
+from datetime import UTC, datetime, timedelta
 from functools import cache
 from html import escape
 from pathlib import Path
 from typing import cast
 
 import numpy as np
+import requests
 from decouple import config
 from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request, status
-from fastapi.responses import FileResponse, Response
+from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, Response
 from fastapi.security import HTTPBasic, HTTPBasicCredentials
 from fastapi.staticfiles import StaticFiles
 from mdweaver import weave_pdf
-from pydantic import BaseModel
+from pydantic import BaseModel, EmailStr
 from slowapi import Limiter, _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
 from slowapi.util import get_remote_address
 from starlette.types import ExceptionHandler
 
 from db import (
+    SESSION_TTL,
     PdfEvent,
     QuoteEvent,
     ReadEvent,
     SearchEvent,
+    User,
+    consume_login_token,
+    create_login_token,
+    create_session,
+    delete_session,
     init_db,
+    login_requests_since,
     record,
+    session_user,
     stats,
 )
+from mail import send_login_link
 from main import (
     embed,
     Passage,
@@ -82,6 +93,10 @@ v1 = APIRouter(prefix="/v1")
 ASK_LIMIT = config("ASK_RATE_LIMIT", default="30/minute")
 PDF_LIMIT = config("PDF_RATE_LIMIT", default="10/minute")
 WRITE_LIMIT = config("WRITE_RATE_LIMIT", default="60/minute")
+LOGIN_LIMIT = config("LOGIN_RATE_LIMIT", default="10/hour")
+LOGIN_EMAILS_PER_HOUR = 5
+BASE_URL = config("BASE_URL", default="https://askthecanon.com")
+SESSION_COOKIE = "atc_session"
 
 INDEX_HTML = Path(__file__).parent / "static" / "index.html"
 STATS_HTML = Path(__file__).parent / "static" / "stats.html"
@@ -327,6 +342,91 @@ def pdf(request: Request, body: PdfIn) -> Response:
         media_type="application/pdf",
         headers={"Content-Disposition": f'attachment; filename="{_slug(body.query)}"'},
     )
+
+
+class LoginIn(BaseModel):
+    email: EmailStr
+
+
+@v1.post("/login")
+@limiter.limit(LOGIN_LIMIT)
+def login(request: Request, body: LoginIn) -> dict[str, bool]:
+    # same answer whether or not the address has an account or hit its cap
+    since = datetime.now(UTC) - timedelta(hours=1)
+    if login_requests_since(body.email, since) >= LOGIN_EMAILS_PER_HOUR:
+        return {"ok": True}
+    token = create_login_token(body.email)
+    try:
+        send_login_link(body.email.lower(), f"{BASE_URL}/v1/login/{token}")
+    except requests.RequestException:
+        logger.exception("failed to send login link")
+        raise HTTPException(
+            status.HTTP_503_SERVICE_UNAVAILABLE, "could not send the email, try again"
+        )
+    return {"ok": True}
+
+
+LOGIN_PAGE = """<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>Log in · Ask the Canon</title>
+</head>
+<body style="font-family: Georgia, serif; text-align: center; margin-top: 20vh">
+<form method="post" action="{action}">
+<button type="submit" style="font: inherit; padding: 0.6rem 1.4rem">Log in to Ask the Canon</button>
+</form>
+</body>
+</html>
+"""
+
+
+@v1.get("/login/{token}", response_class=HTMLResponse)
+def login_page(token: str) -> HTMLResponse:
+    # a button, not an instant login: mail scanners GET links and would burn the token
+    return HTMLResponse(LOGIN_PAGE.format(action=escape(f"/v1/login/{token}")))
+
+
+@v1.post("/login/{token}")
+def confirm_login(token: str) -> RedirectResponse:
+    user = consume_login_token(token)
+    if user is None or user.id is None:
+        return RedirectResponse("/?login=expired", status.HTTP_303_SEE_OTHER)
+    response = RedirectResponse("/", status.HTTP_303_SEE_OTHER)
+    response.set_cookie(
+        SESSION_COOKIE,
+        create_session(user.id),
+        max_age=int(SESSION_TTL.total_seconds()),
+        httponly=True,
+        secure=True,
+        samesite="lax",
+    )
+    return response
+
+
+def current_user(request: Request) -> User:
+    token = request.cookies.get(SESSION_COOKIE)
+    user = session_user(token) if token else None
+    if user is None:
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "log in first")
+    return user
+
+
+@v1.get("/me")
+def me(user: User = Depends(current_user)) -> dict[str, str]:
+    return {"email": user.email}
+
+
+@v1.post("/logout")
+def logout(request: Request) -> Response:
+    token = request.cookies.get(SESSION_COOKIE)
+    if token:
+        delete_session(token)
+    response = Response(status_code=status.HTTP_200_OK)
+    response.delete_cookie(SESSION_COOKIE, httponly=True, secure=True, samesite="lax")
+    return response
 
 
 app.include_router(v1)

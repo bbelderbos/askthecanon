@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Any
 
 from sqlalchemy import text
-from sqlmodel import Field, Session, SQLModel, col, create_engine, select
+from sqlmodel import Field, Session, SQLModel, col, create_engine, func, select
 
 logger = logging.getLogger(__name__)
 
@@ -61,11 +61,20 @@ class User(SQLModel, table=True):
 
 class LoginToken(SQLModel, table=True):
     id: int | None = Field(default=None, primary_key=True)
-    user_id: int = Field(foreign_key="user.id", index=True)
+    # an email, not a user: the account is created only once the link is clicked
+    email: str = Field(index=True)
     # sha256 of the emailed token, so a leaked DB holds no usable login links
     token_hash: str = Field(unique=True, index=True)
     expires_at: datetime
     used_at: datetime | None = None
+    created_at: datetime = Field(default_factory=_now)
+
+
+class UserSession(SQLModel, table=True):
+    id: int | None = Field(default=None, primary_key=True)
+    user_id: int = Field(foreign_key="user.id", index=True)
+    token_hash: str = Field(unique=True, index=True)
+    expires_at: datetime
 
 
 class SavedPassage(SQLModel, table=True):
@@ -81,6 +90,7 @@ class SavedPassage(SQLModel, table=True):
 
 
 LOGIN_TOKEN_TTL = timedelta(minutes=15)
+SESSION_TTL = timedelta(days=30)
 
 
 def _hash(token: str) -> str:
@@ -92,8 +102,12 @@ def _as_utc(moment: datetime) -> datetime:
     return moment.replace(tzinfo=UTC)
 
 
+def _normalize(email: str) -> str:
+    return email.strip().lower()
+
+
 def get_or_create_user(email: str) -> User:
-    email = email.strip().lower()
+    email = _normalize(email)
     with Session(engine) as session:
         user = session.exec(select(User).where(User.email == email)).first()
         if user is None:
@@ -104,18 +118,30 @@ def get_or_create_user(email: str) -> User:
         return user
 
 
-def create_login_token(user_id: int) -> str:
+def create_login_token(email: str) -> str:
     token = secrets.token_urlsafe(32)
     with Session(engine) as session:
         session.add(
             LoginToken(
-                user_id=user_id,
+                email=_normalize(email),
                 token_hash=_hash(token),
                 expires_at=_now() + LOGIN_TOKEN_TTL,
             )
         )
         session.commit()
     return token
+
+
+def login_requests_since(email: str, since: datetime) -> int:
+    with Session(engine) as session:
+        recent = session.exec(
+            select(func.count()).where(
+                LoginToken.email == _normalize(email),
+                # stored naive (UTC), so compare naive
+                LoginToken.created_at >= since.replace(tzinfo=None),
+            )
+        )
+        return recent.one()
 
 
 def consume_login_token(token: str) -> User | None:
@@ -128,7 +154,42 @@ def consume_login_token(token: str) -> User | None:
         login.used_at = _now()
         session.add(login)
         session.commit()
-        return session.get(User, login.user_id)
+        email = login.email
+    return get_or_create_user(email)
+
+
+def create_session(user_id: int) -> str:
+    token = secrets.token_urlsafe(32)
+    with Session(engine) as session:
+        session.add(
+            UserSession(
+                user_id=user_id,
+                token_hash=_hash(token),
+                expires_at=_now() + SESSION_TTL,
+            )
+        )
+        session.commit()
+    return token
+
+
+def session_user(token: str) -> User | None:
+    with Session(engine) as session:
+        found = session.exec(
+            select(UserSession).where(UserSession.token_hash == _hash(token))
+        ).first()
+        if found is None or _as_utc(found.expires_at) <= _now():
+            return None
+        return session.get(User, found.user_id)
+
+
+def delete_session(token: str) -> None:
+    with Session(engine) as session:
+        found = session.exec(
+            select(UserSession).where(UserSession.token_hash == _hash(token))
+        ).first()
+        if found:
+            session.delete(found)
+            session.commit()
 
 
 def save_passage(
