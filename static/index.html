@@ -88,6 +88,8 @@
       }
       button:disabled { opacity: 0.5; cursor: default; }
       .hint { color: var(--muted); font-size: 0.85rem; font-style: italic; margin: 0 0 2rem; }
+      .hint:has(+ .promise) { margin-bottom: 0.3rem; }
+      .promise a { color: var(--muted); }
       .status { color: var(--muted); text-align: center; padding: 2rem 0; }
       .found { color: var(--muted); font-style: italic; font-size: 0.85rem; margin: 0 0 1rem; }
       .loader {
@@ -448,6 +450,10 @@
       </form>
       <p class="hint">
         Ask timeless human questions in plain words — death, love, fear, meaning, ambition.
+      </p>
+      <p class="hint promise">
+        Your questions are yours: searched on this server, never sent to an AI service.
+        No account needed, no ads, no profiling. <a href="/privacy">Privacy</a>
       </p>
 
       <section id="pitch">
