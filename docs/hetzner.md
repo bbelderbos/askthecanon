@@ -1,6 +1,6 @@
 # Deploying to Hetzner (fresh start)
 
-Target: Hetzner **CPX12** (1 vCPU, 2 GB RAM, 40 GB disk) with 2 GB swap, Ubuntu 26.04, running
+Target: Hetzner **CAX11** (2 Arm64 vCPU, 4 GB RAM, 40 GB disk) with 2 GB swap, Ubuntu 26.04, running
 the app with uv + systemd behind Caddy. The old droplet is gone, so this starts with an empty
 metrics DB.
 
@@ -13,10 +13,12 @@ uv run main.py check    # every book indexed?
 
 ## 1. Create the server (Hetzner Console)
 
-- New project → Server: Regular Performance, **x86**, **CPX12**, any EU location, image Ubuntu 26.04.
-  - Not Arm64: `uv.lock` only has x86 Linux torch wheels.
+- New project → Server: Cost-Optimized, **Arm64 (Ampere)**, **CAX11**, any EU location (Helsinki is
+  fine), image Ubuntu 26.04.
+  - `uv.lock` has aarch64 CPU torch wheels; the warmup in step 3 confirms the stack loads.
   - Not 1 GB: torch plus the model need about 1.5 GB.
-  - Cost-Optimized CX23 (4 GB, cheaper) is better when it's back in stock.
+  - Cost-Optimized has limited availability. If CAX11 is out of stock, use Regular Performance
+    CPX22 (x86, 4 GB) or CPX12 (2 GB, lean on swap).
 - Networking: keep public IPv4 (github.com has no IPv6) and IPv6. No volume needed.
 - Add your SSH public key.
 - Firewall: allow inbound TCP 22, 80, 443 and ICMP; attach it to the server.
@@ -35,7 +37,7 @@ apt update && apt upgrade -y
 apt install -y caddy sqlite3 libpango-1.0-0 libpangoft2-1.0-0 libharfbuzz-subset0
 systemctl disable --now caddy   # until the Caddyfile is in place (step 5)
 
-# 2 GB of RAM is tight for torch: swap absorbs startup and traffic spikes
+# safety net for torch startup and traffic spikes
 fallocate -l 2G /swapfile && chmod 600 /swapfile && mkswap /swapfile && swapon /swapfile
 echo '/swapfile none swap sw 0 0' >> /etc/fstab
 curl -LsSf https://astral.sh/uv/install.sh | sh
@@ -127,8 +129,9 @@ crontab -e
 
 ## Rescaling
 
-If memory is tight, power off the server and rescale it to CPX22 (4 GB) or CX23 in the Console.
-Pick **CPU and RAM only** so the disk stays 40 GB and you can scale back down later.
+If memory is tight, power off the server and rescale it to CAX21 (8 GB) in the Console. Rescaling
+stays within Arm64; moving to x86 means a new server. Pick **CPU and RAM only** so the disk stays
+40 GB and you can scale back down later.
 
 ## Updating
 
