@@ -119,6 +119,20 @@
       .pitch-hint { color: var(--muted); font-size: 0.85rem; text-align: center; margin: 0 0 1.25rem; }
       .pitch-now { text-align: center; line-height: 1.6; margin: 0 0 1.5rem; max-width: 34rem; margin-left: auto; margin-right: auto; }
       .pitch-now strong { color: var(--accent); font-weight: 600; }
+      .video-demo { max-width: 39rem; margin: 0 auto 2rem; }
+      .video-demo-preview {
+        width: 100%;
+        padding: 1.15rem 1.4rem;
+        border: 1px solid var(--rule);
+        border-radius: 12px;
+        background: var(--card);
+        color: var(--ink);
+      }
+      .video-demo-preview:hover { border-color: var(--accent); }
+      .video-demo-preview:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+      .video-demo-label { display: block; color: var(--accent); font-weight: bold; }
+      .video-demo-question { display: block; margin-top: 0.3rem; font-style: italic; }
+      .video-demo iframe { display: block; width: 100%; aspect-ratio: 16 / 9; border: 0; border-radius: 12px; }
       .demo { max-width: 52rem; margin: 0 auto 2rem; }
       .demo-pair { display: flex; gap: 1rem; align-items: stretch; }
       .demo-col { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; }
@@ -463,6 +477,12 @@
           <button class="chip">Does wealth lead to a balanced life?</button>
           <button class="chip">How can suffering have meaning?</button>
         </div>
+        <div id="videoDemo" class="video-demo" data-youtube-id="" hidden>
+          <button type="button" class="video-demo-preview">
+            <span class="video-demo-label">▶ Watch the demo</span>
+            <span class="video-demo-question">“How do I stop putting off the work I care about?”</span>
+          </button>
+        </div>
         <p class="pitch-now">Most of what we wrestle with is nothing new — fear, ambition, grief. People have turned these over for thousands of years. AI does a great job distilling the classics, but sometimes I'd rather go to the original texts. That's why <i>Ask the Canon</i> exists: to match your question with timeless wisdom from some of the greatest minds who ever lived. I still prefer whole books — but attention is scarce, so <strong>let's meet in the middle</strong>: the originals, yes, zoomed in on what you want to know right now.</p>
         <div class="demo">
           <div class="demo-pair">
@@ -610,6 +630,22 @@
       let selection = null; // { text, author, title, query }
       let activeQuery = "";
       const selected = new Set(); // match objects picked for the PDF
+
+
+      const videoDemo = document.getElementById("videoDemo");
+      const videoDemoId = videoDemo.dataset.youtubeId;
+      if (/^[A-Za-z0-9_-]{11}$/.test(videoDemoId)) {
+        videoDemo.hidden = false;
+        videoDemo.querySelector("button").addEventListener("click", () => {
+          const player = document.createElement("iframe");
+          player.title = "Ask the Canon demo";
+          player.src = `https://www.youtube-nocookie.com/embed/${videoDemoId}?autoplay=1`;
+          player.allow = "autoplay; fullscreen; picture-in-picture";
+          player.allowFullscreen = true;
+          videoDemo.replaceChildren(player);
+          player.focus();
+        }, { once: true });
+      }
 
       const themeToggle = document.getElementById("themeToggle");
       const paintToggle = () =>
